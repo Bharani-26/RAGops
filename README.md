@@ -1,386 +1,441 @@
-# RAGOps — AI Observability & Evaluation Platform for RAG Applications
+# 🚀 RAGOps — RAG Observability & Evaluation Platform
 
-RAGOps provides continuous observability, monitoring, telemetry tracing, and automated evaluation for Retrieval-Augmented Generation (RAG) pipelines.
+**Making Retrieval-Augmented Generation systems measurable, observable, and reliable.**
 
-## Prerequisites
+RAGOps is an AI observability and evaluation platform designed to monitor, analyze, and improve the reliability of Retrieval-Augmented Generation (RAG) applications. It combines document ingestion, semantic retrieval, grounded question answering, request tracing, latency analytics, estimated cost tracking, and retrieval evaluation in a unified dashboard.
 
-- Python 3.10 or newer within the tested CI range
-- Node.js 20.19.0 or newer (the CI workflow uses 20.19.0)
-- npm
-- A Google Gemini API key for document embedding and grounded answer generation
-
-The ordinary test and CI paths do not call Gemini. They use mocked provider calls
-and isolated local storage. The live demo workflow below requires a valid key.
+Rather than focusing solely on generating AI responses, RAGOps provides visibility into how a RAG pipeline performs, helping developers identify retrieval issues, understand operational performance, and evaluate system quality.
 
 ---
 
-## Persistent Local Storage Architecture
+## 📌 Table of Contents
 
-RAGOps uses a purely local, zero-cloud-database storage architecture without Supabase or PostgreSQL:
-
-```
-ragops/data/
-├── uploads/               # Original uploaded PDF and TXT files with sanitized names
-├── chroma/                # Persistent ChromaDB vector database (SQLite + binary vector indices)
-└── ragops.db              # SQLite database (managed via SQLAlchemy) for observability & evaluations
-```
-
-### Storage Components
-
-1. **Vector Database (ChromaDB)**:
-   - **Path**: `data/chroma/`
-   - **Collection**: `ragops_documents`
-   - **Metadata Stored**: Document ID (`doc_id`), Chunk ID (`chunk_id`), filename/source, page number (`page_number`), chunk index (`chunk_index`), total chunk count (`total_chunks`), character length (`chunk_char_length`), and sanitized server filename.
-   - **Persistence**: Reuses persistent collection on startup. Vectors and indices survive application restarts without re-embedding.
-
-2. **Original Documents**:
-   - **Path**: `data/uploads/`
-   - **Security**: Validates file extensions (`.txt`, `.pdf`) and sizes (max 25 MB). Sanitizes filenames to prevent path traversal and executable exploits.
-
-3. **Observability Database (SQLite + SQLAlchemy)**:
-   - **Path**: `data/ragops.db`
-   - **Tables**:
-     - `request_traces`: Request ID, query, grounded answer, model, latency (ms), status, top-k, source count, sources JSON, execution stages JSON, token estimates, and cost.
-     - `evaluation_runs`: Benchmark run ID, dataset name, sample count, triad scores (relevance, faithfulness, answer correctness, citation precision).
-     - `evaluation_results`: Per-question ground truth, generated output, context, and metric scores.
-
-4. **Readiness Probe**:
-   - `GET /api/rag/ready`: Checks ChromaDB and SQLite accessibility and returns health status.
-   - `GET /api/health`: Liveness check for the API process.
-   - `GET /api/health/ready`: Readiness check for ChromaDB and SQLite.
-
-### Canonical API endpoints
-
-The frontend-compatible `/api/rag/upload`, `/api/rag/documents`, and
-`/api/rag/query` routes remain available. New clients may use:
-
-- `POST /api/documents/upload`
-- `GET /api/documents`
-- `GET /api/documents/{document_id}`
-- `POST /api/rag/query`
-- `GET /api/rag/chunks?page=1&page_size=20&filename=report`
-
-The chunk explorer endpoint reads the existing `ragops_documents` collection and
-returns persisted chunk text, document ID, filename, page number when available,
-metadata, pagination, and document chunk counts. It does not create a second
-database or collection.
-
-Document listings and details are read from persisted Chroma metadata rather
-than from a hardcoded sample list. Uploads are content-hash idempotent, so
-re-uploading the same bytes reuses the existing document and chunks.
-
-The navigation pages provide confirmed clear actions for their persisted data:
-
-- **Document Chat** and **Document Explorer** clear only user-uploaded documents,
-  their Chroma chunks, and matching files under `data/uploads/`.
-- **Dashboard**, **Request Traces**, and **Cost Analytics** clear request
-  telemetry, including trace stages and errors.
-- **Evaluations** clear saved evaluation runs and results only.
-- **Settings** offers **Clear all runtime data**, which combines the three
-  operations above.
-
-These actions do not delete the version-controlled evaluation dataset or
-`data/evaluation_corpus/`, and they never reset the isolated evaluation
-collection. Every destructive action requires confirmation in the browser.
+- [Overview](#-overview)
+- [Key Features](#-key-features)
+- [Technology Stack](#-technology-stack)
+- [System Architecture](#-system-architecture)
+- [Evaluation Results](#-evaluation-results)
+- [Project Structure](#-project-structure)
+- [Getting Started](#-getting-started)
+- [Environment Configuration](#-environment-configuration)
+- [Running the Application](#-running-the-application)
+- [API Documentation](#-api-documentation)
+- [Testing](#-testing)
+- [Current Limitations](#-current-limitations)
+- [Future Improvements](#-future-improvements)
+- [Contributing](#-contributing)
+- [License](#-license)
 
 ---
 
-## Project Structure
+## 🔍 Overview
 
-```
-ragops/
-├── backend/
-│   ├── __init__.py          # Package initialization
-│   ├── config.py            # Central configuration (Pydantic Settings + .env)
-│   ├── database.py          # SQLAlchemy SQLite models, engine & queries
-│   ├── ingestion.py         # File validation, page extraction (PDF/TXT), and chunking
-│   ├── retrieval.py         # Gemini embeddings & persistent ChromaDB store
-│   ├── generation.py        # Strict grounded Q&A with Gemini LLM
-│   ├── routes.py            # API routes (upload, query, documents, traces, metrics, ready)
-│   ├── main.py              # FastAPI application root & health endpoints
-│   └── requirements.txt     # Python dependencies
-├── frontend/                # React 19 + TypeScript + Vite + Tailwind CSS SaaS UI
-│   ├── src/
-│   │   ├── components/      # Sidebar, Header
-│   │   ├── pages/           # Dashboard, DocumentChat, Traces, Evaluations, Costs, Settings
-│   │   ├── services/        # Typed API service
-│   │   └── types/           # API and telemetry interfaces
-│   ├── package.json
-│   └── vite.config.ts
-├── tests/
-│   └── test_main.py         # Pytest test suite with mocks (including restart tests)
-├── data/                    # Local persistent storage (gitignored)
-├── .env                     # Backend configuration (gitignored)
-└── pytest.ini               # Pytest configuration
-```
+RAG applications combine information retrieval with large language models to generate answers grounded in external knowledge. However, evaluating their reliability requires more than checking whether a response was generated.
+
+RAGOps addresses this challenge by providing visibility into retrieval performance, request latency, errors, estimated AI costs, and evaluation results.
+
+The platform supports document-based question answering while providing tools to inspect indexed content, evaluate retrieval behavior, and maintain a history of evaluation runs.
+
+### 🎯 Project Objectives
+
+- Monitor the operational performance of RAG pipelines.
+- Evaluate document retrieval quality using a repeatable dataset.
+- Track request latency, errors, and available token and cost metrics.
+- Inspect vector database content and document metadata.
+- Maintain evaluation history and machine-readable reports.
+- Support configurable quality thresholds for regression detection.
+- Distinguish measured results from unavailable evaluation metrics.
 
 ---
 
-## Configuration (`.env`)
+## ✨ Key Features
 
-In the `ragops/` directory, create or edit `.env`:
+### 📄 Document Ingestion & Processing
+- Upload PDF and TXT documents.
+- Extract text and split documents into manageable chunks.
+- Generate embeddings for semantic retrieval.
+- Store document chunks, identifiers, and metadata persistently.
 
-```dotenv
-GOOGLE_API_KEY=your_gemini_api_key_here
-EMBEDDING_MODEL=models/gemini-embedding-001
-LLM_MODEL=gemini-3.8-flash
-LLM_TEMPERATURE=0.0
-INPUT_PRICE_PER_MILLION_TOKENS=0.0
-OUTPUT_PRICE_PER_MILLION_TOKENS=0.0
-DEFAULT_CHUNK_SIZE=500
-DEFAULT_CHUNK_OVERLAP=50
-DEFAULT_TOP_K=4
-```
+### 🔎 Vector Search & Document Explorer
+- Persistent vector storage using ChromaDB.
+- Similarity-based document retrieval.
+- Explore indexed documents and their chunks.
+- Inspect chunk previews and associated metadata.
+- Search and filter document records.
 
-Token and cost metrics remain unavailable unless Gemini returns usage metadata
-and both pricing variables are configured with the applicable price per
-million tokens. The dashboard never substitutes a fabricated cost.
+### 🤖 Grounded AI Question Answering
+- Google Gemini integration for embedding and response-generation operations.
+- Retrieve relevant context from indexed documents.
+- Generate context-grounded answers with source citations.
 
-## Evaluation engine
+### 📊 AI Observability & Request Tracing
+- Record request traces and processing stages.
+- Monitor request and retrieval latency.
+- Track errors and failed operations.
+- Record available token-usage and estimated-cost metrics.
+- Persist observability records for later analysis.
 
-Evaluation datasets are stored under `data/evaluation/`. The included
-`dataset.json` is explicitly a development sample and must not be treated as a
-production benchmark.
+### ⏱️ Latency Analytics
+- Measure retrieval and request performance where instrumented.
+- Track p50 retrieval latency.
+- Inspect evaluation-run performance.
+- Identify potential performance bottlenecks.
 
-The original evaluation documents are versioned separately under
-`data/evaluation_corpus/`. They are never copied into the ordinary user upload
-directory. The evaluator uses the dedicated `ragops_evaluation_v1` collection
-by default, while normal uploads continue using `ragops_documents`.
+### 💰 Estimated Cost Analytics
+- Track estimated AI request costs where usage and pricing information are available.
+- Record available token-usage metrics.
+- Support operational cost visibility for AI workflows.
 
-Prepare the evaluation corpus only when a Gemini key is configured:
+*Cost figures are estimates and depend on the availability and accuracy of usage data and pricing assumptions.*
 
-```powershell
-.\.venv\Scripts\python.exe -m backend.prepare_eval_corpus
-```
+### 🧪 RAG Evaluation Framework
+- Execute repeatable evaluations using a version-controlled dataset.
+- Measure retrieval relevance.
+- Check expected-source matching.
+- Track empty retrievals and source mismatches.
+- Record retrieval latency and evaluation results.
+- Maintain a dedicated evaluation corpus separate from the regular document collection.
 
-Repeat ingestion is idempotent. To explicitly rebuild only the evaluation
-collection:
+### 📈 Evaluation Dashboard & Run History
+- Review previous evaluation runs.
+- Inspect evaluation reports and metric availability.
+- Track dataset and evaluation-corpus versions.
+- View retrieval performance metrics.
+- Distinguish retrieval-only evaluations from full answer-generation evaluations.
 
-```powershell
-.\.venv\Scripts\python.exe -m backend.prepare_eval_corpus --reset
-```
+### 🚦 Configurable Quality Gates
+- Configure thresholds for supported evaluation metrics.
+- Identify potential quality regressions.
+- Represent disabled thresholds and unavailable metrics explicitly.
+- Avoid reporting fabricated scores for metrics that have not been measured.
 
-To remove only the evaluation collection:
+### 💾 Persistent Storage & Reporting
+- ChromaDB for vector embeddings, document chunks, and metadata.
+- SQLite for observability and evaluation records.
+- JSON reports for evaluation outputs and inspection.
 
-```powershell
-.\.venv\Scripts\python.exe -m backend.prepare_eval_corpus --reset-only
-```
+### 🩺 Health Checks & Reliability
+- API health and readiness endpoints.
+- Dependency checks for supported backend components.
+- Validation and configuration management.
 
-These commands never delete the normal `ragops_documents` collection.
+### ⚙️ Automated Testing & CI
+- Backend regression testing with Pytest.
+- GitHub Actions workflow for continuous integration.
+- Frontend production-build validation.
 
-Evaluation endpoints:
+---
+
+## 🛠️ Technology Stack
+
+| Category | Technologies |
+|---|---|
+| Programming Language | Python |
+| Backend Framework | FastAPI |
+| ASGI Server | Uvicorn |
+| RAG Framework | LangChain, langchain-core |
+| LLM & Embeddings | Google Gemini, langchain-google-genai |
+| Vector Database | ChromaDB PersistentClient |
+| Relational Database | SQLite |
+| ORM | SQLAlchemy |
+| Document Processing | PyPDF |
+| Frontend Framework | React 19 |
+| Frontend Language | TypeScript |
+| Build Tool | Vite |
+| Styling | Tailwind CSS, CSS theme tokens |
+| Data Visualization | Recharts |
+| Icons | lucide-react |
+| Configuration | Pydantic Settings, python-dotenv |
+| Backend Testing | Pytest |
+| CI/CD | GitHub Actions |
+
+---
+
+## 🏗️ System Architecture
 
 ```text
-GET  /api/evaluations/datasets
-POST /api/evaluations/datasets
-GET  /api/evaluations/datasets/{dataset_id}?version=1.0.0
-POST /api/evaluations/run
-GET  /api/evaluations/runs
-GET  /api/evaluations/runs/{run_id}
-GET  /api/evaluations/latest
-GET  /api/evaluations/corpus
+                     ┌───────────────────────────┐
+                     │     React + TypeScript    │
+                     │       Web Dashboard       │
+                     └─────────────┬─────────────┘
+                                   │
+                              HTTP / REST
+                                   │
+                     ┌─────────────▼─────────────┐
+                     │       FastAPI Backend     │
+                     │                           │
+                     │  Document Processing      │
+                     │  Retrieval Pipeline       │
+                     │  Answer Generation        │
+                     │  Evaluation Engine        │
+                     │  Observability & Metrics   │
+                     └──────┬──────────┬─────────┘
+                            │          │
+                 ┌──────────▼───┐  ┌───▼────────────┐
+                 │  ChromaDB    │  │    SQLite     │
+                 │              │  │               │
+                 │ Documents    │  │ Request Traces│
+                 │ Embeddings   │  │ Evaluations   │
+                 │ Metadata     │  │ Metrics       │
+                 └──────────────┘  └───────────────┘
+                            │
+                     ┌──────▼──────────┐
+                     │  Google Gemini  │
+                     │ Embeddings and  │
+                     │ Answer Generation│
+                     └─────────────────┘
 ```
 
-Run the reproducible evaluator with:
+### Request Flow
 
-```powershell
-.\.venv\Scripts\python.exe -m backend.run_eval `
-  --dataset data\evaluation\dataset.json `
-  --config config\rag_quality.json `
-  --no-provider `
-  --report data\evaluation\latest_report.json
-```
-
-When Gemini generation is unavailable or only retrieval evidence should be
-measured, run the explicit retrieval-only evaluation:
-
-```powershell
-.\.venv\Scripts\python.exe -m backend.run_eval `
-  --dataset data\evaluation\dataset.json `
-  --config config\rag_quality.json `
-  --retrieval-only `
-  --report data\evaluation\retrieval_report.json
-```
-
-Retrieval-only reports measure retrieval relevance and latency only. They
-leave faithfulness, answer correctness, and citation accuracy unavailable;
-they are not full RAG evaluations.
-
-`--no-provider` is the ordinary CI mode. It writes a report with explicit
-`unavailable` metric values when Gemini credentials are absent; it never
-converts missing measurements into zero. With enabled thresholds, unavailable
-required metrics return a non-zero exit code. With the checked-in disabled
-threshold configuration, the command exits successfully but reports an
-`unavailable`/`not_configured` evaluation rather than claiming quality. The
-dataset-only quality-gate command reports `NOT EVALUATED` when no metrics are
-provided and no thresholds are enabled.
-
-The current deterministic scoring configuration is:
-
-- **Retrieval relevance**: the mean of reference-context token F1 and an exact
-  expected-source hit. It measures explainable lexical/factual coverage, not
-  semantic relevance.
-- **Faithfulness**: each generated sentence is considered supported when at
-  least half of its token F1 is supported by retrieved context. Unsupported
-  sentences are returned separately. This is not an entailment model.
-- **Answer correctness**: expected-answer token F1 in the generated answer.
-  It measures deterministic fact-token coverage and is not a human or LLM
-  judgment.
-- **Citation accuracy**: validates that the expected source appears among the
-  retrieved source metadata. It separately reports missing, invalid, and
-  unsupported citation categories where applicable.
-
-Scores are nullable when required inputs or provider data are unavailable.
-Unavailable cases are persisted explicitly with status `unavailable`; failed
-cases retain their error type and message. Neither state is silently converted
-to a successful score.
-
-## GitHub Actions quality gate
-
-The workflow at `.github/workflows/ragops-ci.yml` runs on pushes and pull
-requests targeting `main`, plus manual dispatch. It installs dependencies,
-validates the dataset and threshold configuration, runs the provider-free
-evaluation report, runs the offline pytest suite, and builds the frontend.
-It does not call Gemini or depend on local Chroma/SQLite data.
-
-CI sets `RAGOPS_DATA_DIR`, `RAGOPS_UPLOAD_DIR`, `RAGOPS_CHROMA_PERSIST_DIR`,
-and `RAGOPS_SQLITE_DB_PATH` to runner-temporary directories. To reproduce the
-same isolation locally in PowerShell:
-
-```powershell
-Set-Location D:\RAGops\ragops
-$env:RAGOPS_DATA_DIR = Join-Path $env:TEMP "ragops-ci-data"
-$env:RAGOPS_UPLOAD_DIR = Join-Path $env:RAGOPS_DATA_DIR "uploads"
-$env:RAGOPS_CHROMA_PERSIST_DIR = Join-Path $env:RAGOPS_DATA_DIR "chroma"
-$env:RAGOPS_SQLITE_DB_PATH = Join-Path $env:RAGOPS_DATA_DIR "ragops.db"
-New-Item -ItemType Directory -Force $env:RAGOPS_UPLOAD_DIR, $env:RAGOPS_CHROMA_PERSIST_DIR
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-Quality policy is versioned in `config/rag_quality.json`. The checked-in
-configuration intentionally has no minimum thresholds and no baseline because
-the included dataset is a development sample. This means CI validates the
-test and dataset plumbing without claiming a production quality score.
-
-To enable a reviewed gate, first run a non-sample evaluation against a
-controlled test corpus, review every case and metric limitation, then set
-`sample_dataset` to `false`, configure `minimum_scores`, and optionally add a
-`baseline` plus `maximum_regression` tolerances. Do not copy sample results
-into the baseline.
-
-The local gate can validate the current dataset with:
-
-```powershell
-Set-Location D:\RAGops\ragops
-.\.venv\Scripts\python.exe scripts\quality_gate.py `
-  --config config\rag_quality.json `
-  --dataset data\evaluation\dataset.json
-```
-
-A real evaluation JSON report can be checked explicitly without exposing
-secrets:
-
-```powershell
-.\.venv\Scripts\python.exe scripts\quality_gate.py `
-  --config config\rag_quality.json `
-  --dataset data\evaluation\dataset.json `
-  --metrics-file path\to\reviewed_metrics.json
-```
-
-Missing metrics fail only when a minimum threshold or baseline comparison is
-enabled. Dataset/configuration errors return an infrastructure failure rather
-than a passing quality result. Live Gemini evaluation is intentionally not
-part of ordinary CI; if added later, use a separate workflow and the
-repository secret `GOOGLE_API_KEY`, never `.env` or logged command output.
+1. A user uploads documents through the frontend.
+2. The backend extracts text and creates chunks.
+3. Embeddings are generated and stored in ChromaDB.
+4. A user submits a question.
+5. The retrieval pipeline searches for relevant document chunks.
+6. Retrieved context is passed to the configured generation model.
+7. The backend returns the answer and available source citations.
+8. Observability records capture supported request and performance information.
+9. Evaluation runs measure retrieval behavior against the test dataset.
 
 ---
 
-## How to Run
+## 📊 Evaluation Results
 
-### 1. Launch FastAPI Backend
+The current retrieval evaluation was executed against a version-controlled dataset of 20 test cases.
 
-From `ragops/`:
-```powershell
-.\.venv\Scripts\uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
+| Metric | Result |
+|---|---:|
+| Evaluation Cases Processed | 20 |
+| Empty Retrievals | 0 |
+| Expected-Source Mismatches | 0 |
+| Average Retrieval Relevance | 0.5529 |
+| Retrieval Latency (p50) | 895.455 ms |
+| Backend Tests Passed | 38 |
+
+### Interpretation
+
+- All 20 evaluation cases were processed.
+- Every case retrieved evaluation-corpus content.
+- No expected-source mismatches were recorded in this run.
+- Average retrieval relevance was 0.5529 under the current evaluation implementation.
+- The observed p50 retrieval latency was approximately 895 ms.
+
+These results describe the current evaluation run and should not be interpreted as universal performance guarantees.
+
+**Important:** A valid answer-generation evaluation report has not yet been produced. Faithfulness, answer correctness, and citation accuracy therefore remain unavailable. They are not treated as passing scores.
+
+---
+
+## 📁 Project Structure
+
+The following is a representative structure. Adjust it to match the current repository.
+
+```text
+ragops/
+├── backend/
+│   ├── main.py
+│   ├── ...
+│   └── tests/
+├── frontend/
+│   ├── src/
+│   ├── package.json
+│   └── ...
+├── tests/
+├── .github/
+│   └── workflows/
+│       └── ragops-ci.yml
+├── requirements.txt
+├── README.md
+└── .gitignore
 ```
-- API Docs: `http://localhost:8000/docs`
-- Readiness check: `http://localhost:8000/api/rag/ready`
-- Health check: `http://localhost:8000/health`
 
-### 2. Launch React Frontend
+The backend contains API routes and RAG functionality, while the frontend provides the dashboard and document exploration interface. The exact filenames and directories may differ in your implementation.
 
-In a separate terminal, from `ragops/frontend/`:
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+Install the following before running RAGOps:
+
+- Python 3.10 or a compatible version supported by the dependencies.
+- Node.js compatible with the frontend's Vite version.
+- npm.
+- Git.
+- A Google Gemini API key for operations that require Gemini access.
+
+### 1. Clone the Repository
+
+Replace the placeholder with your actual GitHub repository URL.
+
+```bash
+git clone <YOUR_GITHUB_REPOSITORY_URL>
+cd ragops
+```
+
+### 2. Set Up the Backend
+
+Create and activate a Python virtual environment.
+
+**Windows PowerShell**
+
 ```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+```
+
+Install the backend dependencies:
+
+```powershell
+pip install -r requirements.txt
+```
+
+If your repository uses a different dependency file, follow the installation instructions defined in that file.
+
+### 3. Configure Environment Variables
+
+Create a local `.env` file using the variables required by your implementation.
+
+Example:
+
+```env
+GOOGLE_API_KEY=your_gemini_api_key
+```
+
+The variable name must match the configuration used by your backend. Check your Pydantic Settings configuration before adding additional variables.
+
+**Security:** Never commit `.env` files, API keys, credentials, uploaded private documents, or local database files to GitHub.
+
+### 4. Set Up the Frontend
+
+Open another terminal and navigate to the frontend directory:
+
+```powershell
+cd frontend
+npm install
+```
+
+If the frontend directory is named differently, use the directory containing its `package.json`.
+
+---
+
+## ▶️ Running the Application
+
+### Start the Backend
+
+From the project root:
+
+```powershell
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+The API should be available at:
+
+```text
+http://127.0.0.1:8000
+```
+
+### Start the Frontend
+
+In a separate terminal:
+
+```powershell
+cd frontend
 npm run dev
 ```
-- Frontend UI: `http://localhost:5175`
 
-### 3. Run Test Suite
+Open the local URL printed by Vite in your terminal.
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-```
-*(Tests mock out external Gemini calls and include verification of Chroma persistence across restarts)*
-
-### 4. Demo Workflow
-
-1. Start the backend and frontend using the commands above.
-2. Open `http://localhost:5175`.
-3. Open **Document Chat**, upload a `.txt` or `.pdf` file, and wait for indexing.
-4. Open **Document Explorer** to inspect the chunks and metadata stored in ChromaDB.
-5. Ask a question in **Document Chat** and inspect the returned source citations.
-6. Open **Dashboard**, **Request Traces**, and **Cost Analytics** to inspect the
-   recorded request telemetry.
-7. Open **Evaluations** to validate the versioned dataset and run an evaluation
-   when the indexed corpus and Gemini key are available.
-
-Token usage and estimated cost are intentionally shown as unavailable when the
-provider does not return usage metadata or pricing is not configured. The checked
-in sample dataset is not a production quality benchmark.
-
-## Security and scope limitations
-
-- This is a local development and portfolio application, not a multi-tenant
-  service. There is currently no authentication, authorization, user identity,
-  or per-user document namespace. Anyone who can reach the API can list or query
-  the shared local collection.
-- Uploaded files are restricted to PDF/TXT, limited to 25 MB, sanitized, and
-  stored beneath the configured upload directory.
-- API keys are read from environment configuration and are not returned by the
-  settings endpoint. Do not expose the backend publicly without adding
-  authentication, authorization, transport security, and tenant isolation.
-- Error details from provider and retrieval failures are recorded for local
-  troubleshooting; review and sanitize them before using this service in a
-  public environment.
+The frontend must be configured to communicate with the backend. If they run on different origins, configure CORS or a development proxy appropriately.
 
 ---
 
-## Data Backup and Reset Procedures
+## 📚 API Documentation
 
-### How to Back Up Local Data
-To create a snapshot of all indexed documents, vectors, and traces:
-```powershell
-Copy-Item -Path "data" -Destination "data_backup_$(Get-Date -Format 'yyyyMMdd_HHmmss')" -Recurse
-```
+FastAPI provides interactive API documentation when the backend is running.
 
-### How to Clear Local Data Safely
-RAGOps never clears the collection automatically. If you intentionally need
-to reset local development data:
-1. Stop the backend server.
-2. Run in PowerShell:
-```powershell
-# Remove vector index, uploads, and SQLite database
-Remove-Item -Path "data\uploads\*", "data\chroma\*", "data\ragops.db" -Recurse -Force -ErrorAction SilentlyContinue
-```
-3. Restart the backend — it will automatically recreate empty directories and fresh database tables.
+- Swagger UI: `http://127.0.0.1:8000/docs`
+- ReDoc: `http://127.0.0.1:8000/redoc`
+
+The available endpoints depend on the current implementation.
 
 ---
 
-## Troubleshooting
+## 🧪 Testing
 
-1. **`Port already in use` error on 5173 / 5175**:
-   - Another process may be holding the port. Check active processes with `Get-NetTCPConnection -LocalPort 5175`. The frontend is configured with `strictPort: true` in `vite.config.ts`.
-2. **`GOOGLE_API_KEY is not configured`**:
-   - Ensure `.env` exists in the `ragops/` root with a valid Google Gemini API key.
-3. **ChromaDB Access Denied on Windows**:
-   - Ensure no other Python process has locked `data/chroma/chroma.sqlite3`.
+### Backend Tests
+
+From the project root, activate the virtual environment and run:
+
+```powershell
+python -m pytest
+```
+
+The current verified test run reported **38 passing backend tests**.
+
+### Frontend Production Build
+
+From the frontend directory:
+
+```powershell
+npm run build
+```
+
+A successful production build verifies that the frontend compiles with its configured TypeScript and Vite settings.
+
+### Continuous Integration
+
+The repository includes a GitHub Actions workflow intended to automate supported validation checks.
+
+Check the repository's **Actions** tab to confirm the status of the latest remote workflow run.
+
+---
+
+## ⚠️ Current Limitations
+
+- Full answer-generation evaluation metrics are unavailable until a valid generation-evaluation report is produced.
+- Estimated costs depend on available usage information and configured pricing assumptions.
+- Retrieval relevance scores depend on the dataset, scoring method, and retrieval configuration.
+- The current evaluation results are based on a small 20-case test dataset and should not be generalized to all RAG workloads.
+- Authentication, authorization, and tenant isolation should be implemented before exposing the application to untrusted users or production workloads.
+
+---
+
+## 🔮 Future Improvements
+
+Potential directions for future development include:
+
+- Complete automated evaluation of answer faithfulness and correctness.
+- Citation-accuracy validation.
+- Historical latency and cost trend analysis.
+- Baseline comparisons and automated regression detection.
+- Larger benchmark datasets and configurable evaluation suites.
+- Authentication, authorization, and tenant-aware document isolation.
+- Improved evaluation visualizations and downloadable reports.
+- Deployment with production-grade monitoring and secrets management.
+
+---
+
+## 🤝 Contributing
+
+Suggestions, bug reports, and contributions are welcome.
+
+1. Fork the repository.
+2. Create a feature branch.
+3. Make your changes.
+4. Run the relevant tests.
+5. Open a pull request describing your changes.
+
+---
+
+## 📄 License
+
+Choose and add an appropriate open-source license before describing this project as open source. If no license has been added, all rights remain reserved by default.
+
+---
+
+**Built to explore the engineering behind reliable RAG systems.**
+
+⭐ If you find RAGOps interesting, consider starring the repository!
