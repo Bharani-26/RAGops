@@ -6,28 +6,6 @@ RAGOps is an AI observability and evaluation platform designed to monitor, analy
 
 Rather than focusing solely on generating AI responses, RAGOps provides visibility into how a RAG pipeline performs, helping developers identify retrieval issues, understand operational performance, and evaluate system quality.
 
----
-
-## 📌 Table of Contents
-
-- [Overview](#-overview)
-- [Key Features](#-key-features)
-- [Technology Stack](#-technology-stack)
-- [System Architecture](#-system-architecture)
-- [Evaluation Results](#-evaluation-results)
-- [Project Structure](#-project-structure)
-- [Getting Started](#-getting-started)
-- [Environment Configuration](#-environment-configuration)
-- [Running the Application](#-running-the-application)
-- [API Documentation](#-api-documentation)
-- [Testing](#-testing)
-- [Current Limitations](#-current-limitations)
-- [Future Improvements](#-future-improvements)
-- [Contributing](#-contributing)
-- [License](#-license)
-
----
-
 ## 🔍 Overview
 
 RAG applications combine information retrieval with large language models to generate answers grounded in external knowledge. However, evaluating their reliability requires more than checking whether a response was generated.
