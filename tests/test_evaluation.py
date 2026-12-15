@@ -105,7 +105,7 @@ def test_dataset_and_run_api_errors():
     assert client.post("/api/evaluations/run", json={"dataset_id": "missing"}).status_code == 404
 
 
-def test_run_evaluation_records_partial_failure():
+def test_run_evaluation_records_partial_failure(monkeypatch):
     dataset = {
         "dataset_id": "test",
         "version": "1",
@@ -129,6 +129,7 @@ def test_run_evaluation_records_partial_failure():
             },
         ],
     }
+    monkeypatch.setattr(settings, "GOOGLE_API_KEY", "test-key")
     with patch("backend.evaluation.retrieve_relevant_documents") as retrieve, \
          patch("backend.evaluation.generate_answer") as generate, \
          patch("backend.routes.corpus_status", return_value={"chunk_count": 1}):

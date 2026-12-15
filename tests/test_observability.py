@@ -96,7 +96,7 @@ def test_empty_overview_has_no_fabricated_latency_or_cost(monkeypatch):
     assert overview["estimated_cost"] is None
 
 
-def test_legacy_metrics_summary_handles_unavailable_costs():
+def test_legacy_metrics_summary_reports_unavailable_costs():
     request_id = f"test-{uuid.uuid4()}"
     record_trace(
         request_id=request_id,
@@ -114,7 +114,7 @@ def test_legacy_metrics_summary_handles_unavailable_costs():
     try:
         metrics = get_metrics_summary()
         assert metrics["total_requests"] >= 1
-        assert metrics["total_cost"] is not None
+        assert metrics["total_cost"] is None
     finally:
         with SessionLocal() as session:
             trace = session.get(RequestTrace, request_id)

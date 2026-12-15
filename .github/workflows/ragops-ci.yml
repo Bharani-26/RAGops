@@ -67,7 +67,7 @@ jobs:
             echo "## CI checks"
             echo ""
             echo "- Backend tests and deterministic evaluation tests: see preceding step"
-            echo "- Dataset validation: `data/evaluation/dataset.json`"
-            echo "- Quality thresholds: configured in `config/rag_quality.json`"
+            echo '- Dataset validation: data/evaluation/dataset.json'
+            echo '- Quality thresholds: configured in config/rag_quality.json'
             echo "- Live Gemini evaluation: not run; no API key is required for ordinary CI"
           } >> "$GITHUB_STEP_SUMMARY"
